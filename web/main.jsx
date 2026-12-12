@@ -118,7 +118,7 @@ function Focus({ trip, now, sources, onShow }) {
   return <article className="answer" key={trip.location + trip.start}>
     <p className="what"><strong>{trip.title}</strong> {clock(trip.start)} {dayName(trip.start)}</p>
     <h1 className="count" data-late={late || undefined}>{countdown(trip.leaveBy, now)}</h1>
-    <p className="at">{late ? `Was due ${clock(trip.leaveBy)}. ` : wait < SOON && `At ${clock(trip.leaveBy)}. `}{trip.driveMinutes} min drive from {trip.from}.</p>
+    <p className="at">{late ? `Was due ${clock(trip.leaveBy)}. ` : wait < SOON && `At ${clock(trip.leaveBy)}. `}{trip.driveMinutes} min drive + {trip.bufferMinutes} min spare from {trip.from}.</p>
     {alerts.length
       ? <section aria-label="Heads up for this trip"><Claims list={alerts} sources={sources} onShow={onShow} /></section>
       : <p>Nothing in the way.</p>}
@@ -343,6 +343,10 @@ function App() {
     <main className="shell" data-ready={day.data ? '' : undefined}>
       <section className="focus" aria-live="polite">
         {manual && <button type="button" className="source" onClick={() => setManual()}>Back to my day</button>}
+        {/* A clash later in the day belongs on the first screen, not behind a fold. */}
+        {!manual && events.map((e, i) => e.clash && e !== trip
+          ? <button key={e.start} type="button" className="clashbar" onClick={() => setPicked(i)}><strong>Critical.</strong> {e.clash}</button>
+          : null)}
         {trip ? <Focus trip={trip} now={now} sources={sources} onShow={show} />
           : day.data ? <article className="answer">
               <h1 className="count">{day.data.allowed === false ? 'Connect your calendar.' : 'Nothing to leave for.'}</h1>

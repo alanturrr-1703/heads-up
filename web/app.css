@@ -140,3 +140,5 @@ input { font: inherit; color: inherit; min-height: 2.75rem; width: 100%; min-wid
   #map { height: 50vh; min-height: 18rem; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+#root .clashbar { display: block; width: 100%; margin-bottom: 1rem; padding: 0.625rem 0.875rem; text-align: left; border: 0; border-radius: var(--openui-radius-m); background: var(--level3); color: var(--on-bold); cursor: pointer; }
