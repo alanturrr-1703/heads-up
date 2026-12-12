@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './drag.css';
 import { mountPip } from './pip3d.js';
-import { LINES, clampTo, firstRain, moodFor, rainLine } from './pet.js';
+import { LINES, clampTo, firstRain, jackets, moodFor, outfitFor, rainLine, shirts } from './pet.js';
 
 const today = date => new Date(date).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
 
-function Drawing({ mood }) {
-  const bundled = mood === 'snow' || mood === 'cold' || mood === 'wind';
-  return <svg viewBox="0 0 120 120" className={`pip ${mood}`} role="img" aria-label={`Pip, dressed for ${mood} weather`}>
+function Drawing({ mood, label, kind, layer }) {
+  const bundled = mood === 'snow' || mood === 'cold' || (!kind && mood === 'wind');
+  return <svg viewBox="0 0 120 120" className={`pip ${mood}`} role="img" aria-label={label}>
     {mood === 'sunny' && <circle className="sun" cx="96" cy="24" r="14" />}
     {mood === 'cloudy' && <path className="cloud" d="M72 30a12 12 0 0 1 4-23 15 15 0 0 1 28 4 10 10 0 0 1 0 19z" />}
     <g className="body">
@@ -17,6 +17,18 @@ function Drawing({ mood }) {
       <path className="skin" d="M60 36c24 0 36 18 36 40s-14 32-36 32-36-10-36-32 12-40 36-40z" />
       <path className="skin" d="M38 46l-6-16 18 9zM82 46l6-16-18 9z" />
       <ellipse className="belly" cx="60" cy="88" rx="22" ry="17" />
+      {kind && <g>
+        <path fill={shirts[kind].color}
+          d="M24 82q36 6 72 0c-2 18-15 26-36 26S26 100 24 82" />
+        {layer !== 'none' && <path fill={jackets[layer]}
+          d="M24 82l17 2 8 23Q26 104 24 82M96 82l-17 2-8 23q23-3 25-25" />}
+        {kind === 'smart' && <path fill="var(--pip-wool)" d="M47 85l26 11V85L47 96z" />}
+        {kind === 'night' && <path fill="var(--pip-sun)" d="M60 85l3 7h8l-6 5 2 7-7-4-7 4 2-7-6-5h8z" />}
+        {kind === 'game' && <path fill="var(--pip-belly)" d="M53 88h14v4l-7 11h-5l7-11h-9z" />}
+        {kind === 'active' && <path fill="var(--pip-wool)" d="M30 51q30-8 60 0l3 7q-33-8-66 0z" />}
+        {kind === 'travel' && <path stroke="var(--pip-beak)" strokeWidth="6" d="M45 84l6 20m24-20-6 20" />}
+        {kind === 'casual' && <path stroke="var(--pip-belly)" strokeWidth="3" d="M44 91h32m-29 7h26" />}
+      </g>}
       <circle className="eye" cx="48" cy="68" r="4.5" />
       <circle className="eye" cx="72" cy="68" r="4.5" />
       <path className="beak" d="M54 75h12l-6 8z" />
@@ -24,8 +36,8 @@ function Drawing({ mood }) {
       {bundled && <g className="wool">
         <path d="M36 47c4-18 44-18 48 0z" />
         <circle cx="60" cy="29" r="6" />
-        <path d="M30 84c18 9 42 9 60 0v10c-18 9-42 9-60 0z" />
-        <path d={mood === 'wind' ? 'M84 92l26-6-2 10-22 6z' : 'M76 94l8 18h-10l-6-16z'} />
+        {!kind && <path d="M30 84c18 9 42 9 60 0v10c-18 9-42 9-60 0z" />}
+        {!kind && <path d={mood === 'wind' ? 'M84 92l26-6-2 10-22 6z' : 'M76 94l8 18h-10l-6-16z'} />}
       </g>}
     </g>
     {mood === 'rain' && <>
@@ -38,13 +50,13 @@ function Drawing({ mood }) {
   </svg>;
 }
 
-function Pip({ mood }) {
+function Pip({ mood, kind, layer }) {
   const canvas = useRef(null);
   const [pose, setPose] = useState(null);
-  useEffect(() => mountPip(canvas.current, mood, setPose), [mood]);
-  const label = `Pip, dressed for ${mood} weather`;
+  useEffect(() => mountPip(canvas.current, mood, kind, layer, setPose), [mood, kind, layer]);
+  const label = kind ? 'Pip, dressed for this trip' : `Pip, dressed for ${mood} weather`;
   return <>
-    {!pose && <Drawing mood={mood} />}
+    {!pose && <Drawing mood={mood} label={label} kind={kind} layer={layer} />}
     <canvas ref={canvas} hidden={!pose} className="pip"
       {...(pose === 'live'
         ? { role: 'button', tabIndex: 0, 'aria-label': `${label}. Press to hop, arrow keys to move` }
@@ -64,7 +76,7 @@ const saved = () => {
 };
 
 /** Drag Pip anywhere on the page; it stays there after a reload. */
-function useDrag() {
+function useDrag(line) {
   const node = useRef(null);
   const [at, setAt] = useState(saved);
   const [state, setState] = useState('');
@@ -78,15 +90,16 @@ function useDrag() {
     localStorage.setItem(STORE, JSON.stringify(next));
   };
 
-  // A smaller window must never leave Pip out of reach.
-  useEffect(() => {
+  // A longer caption at the next stop can push a dragged Pip below the window.
+  useLayoutEffect(() => {
     const keepInside = () => {
       const box = node.current;
       if (box && saved()) place(box.offsetLeft, box.offsetTop);
     };
+    keepInside();
     window.addEventListener('resize', keepInside);
     return () => window.removeEventListener('resize', keepInside);
-  }, []);
+  }, [line]);
 
   const onPointerDown = event => {
     if (event.button !== 0) return;
@@ -131,18 +144,26 @@ function useDrag() {
   return { ref: node, style, onPointerDown, onKeyDown, className: `pet movable ${state}` };
 }
 
-/** Pip dresses for the rest of today. "?pet=rain" previews another outfit and says so. */
-export function Pet({ items }) {
-  const drag = useDrag();
-  const preview = new URLSearchParams(location.search).get('pet');
+function dailyOutfit(items) {
   const hours = (items ?? []).filter(i => i.kind === 'weather' && i.id.startsWith('wx-') && today(i.updated) === today(Date.now()));
-  const mood = LINES[preview] ? preview : moodFor(hours);
-  if (!mood) return null;
-  const wet = mood === 'rain' && !preview && firstRain(hours);
+  const mood = moodFor(hours);
+  const wet = mood === 'rain' && firstRain(hours);
   const line = wet ? rainLine(Number(new Date(wet.updated).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }))) : LINES[mood];
+  return { mood, line };
+}
+
+/** With no focused trip, Pip dresses for the rest of today. "?pet=rain" previews another outfit and says so. */
+export function Pet({ items, trip, note }) {
+  const preview = new URLSearchParams(location.search).get('pet');
+  const { mood, kind, layer, line } = Object.hasOwn(LINES, preview)
+    ? { mood: preview, line: `${LINES[preview]} (preview)` }
+    : outfitFor(trip) ?? dailyOutfit(items);
+  const drag = useDrag(line);
+  if (!mood) return null;
   // On the body, so it floats over the whole page and not just the map.
   return createPortal(<figure {...drag}>
-    <Pip key={mood} mood={mood} />
-    <figcaption>{line}{LINES[preview] ? ' (preview)' : ''}</figcaption>
+    <Pip key={`${mood}-${kind}-${layer}`} mood={mood} kind={kind} layer={layer} />
+    <figcaption aria-live="polite">{line}</figcaption>
+    {note && <p className="pet-note" data-level={note.level}><strong>{{ 1: 'Worth knowing', 2: 'Important', 3: 'Critical' }[note.level]}.</strong> {note.text}</p>}
   </figure>, document.body);
 }

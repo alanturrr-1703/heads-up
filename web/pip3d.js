@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import model from './models/pip.glb?inline&url';
+import { jackets, shirts } from './pet.js';
 
 const ink = 0x293e4c;
 
-function dress(root, mood) {
+function dress(root, mood, kind, layer) {
   const ramp = new THREE.DataTexture(new Uint8Array([66, 109, 188, 255]), 4, 1, THREE.RedFormat);
   ramp.minFilter = ramp.magFilter = THREE.LinearFilter;
   ramp.needsUpdate = true;
@@ -17,14 +18,15 @@ function dress(root, mood) {
       gl_Position = projectionMatrix * mvPosition;
     `);
   };
-  const wool = mood === 'cold' ? { Poppy: 0xb7a6df, Garnet: 0x8a77af } : {};
+  const colors = { Jersey: shirts[kind]?.color, Shell: jackets[layer] };
+  if (mood === 'cold') Object.assign(colors, { Poppy: 0xb7a6df, Garnet: 0x8a77af });
   const paints = new Map();
   const outlined = [];
   root.traverse(mesh => {
     if (!mesh.isMesh) return;
     const original = mesh.material;
     if (!paints.has(original)) {
-      paints.set(original, new THREE.MeshToonMaterial({ color: wool[original.name] ?? original.color, gradientMap: ramp }));
+      paints.set(original, new THREE.MeshToonMaterial({ color: colors[original.name] ?? original.color, gradientMap: ramp }));
       original.dispose();
     }
     mesh.material = paints.get(original);
@@ -62,6 +64,7 @@ function dispose(scene) {
 }
 
 const outfits = {
+  plain: [],
   rain: ['Umbrella', 'Rain'],
   snow: ['Beanie', 'Scarf', 'Tucked', 'Snow'],
   cold: ['Beanie', 'Scarf', 'Tucked'],
@@ -72,7 +75,7 @@ const outfits = {
 };
 
 // Props live in the same GLB as the bird. Only the sky moves independently.
-function weather(root, mood) {
+function weather(root, mood, kind, layer) {
   const find = name => root.getObjectByName(name);
   for (const name of new Set(Object.values(outfits).flat())) {
     find(name).visible = outfits[mood].includes(name);
@@ -82,7 +85,18 @@ function weather(root, mood) {
   const bird = find('Pip');
   bird.rotation.y = -.23;
   const bundled = mood === 'snow' || mood === 'cold';
-  find('TuftL').visible = find('TuftR').visible = !bundled;
+  find('TuftL').visible = find('TuftR').visible = !bundled && kind !== 'game';
+  find('Bib').visible = !kind;
+  find('Shirt').visible = Boolean(kind);
+  for (const name of Object.keys(shirts)) find(name).visible = name === kind;
+  find('Sneakers').visible = kind === 'travel';
+  find('Quilt').visible = layer === 'warm';
+  for (const name of ['Jacket', 'SleeveL', 'SleeveR']) find(name).visible = Boolean(jackets[layer]);
+  // A beanie replaces other headwear. Keep the shirt visible under the open coat.
+  find('Ballcap').visible = find('Headband').visible = !bundled;
+  if (kind) find('Scarf').visible = false;
+  if (mood === 'rain') find('Ballcap').scale.y = .62;
+  if (mood === 'plain') return () => {};
 
   if (mood === 'wind') {
     const stream = find('Stream');
@@ -115,8 +129,9 @@ function weather(root, mood) {
   }
   if (mood === 'sunny' || mood === 'cloudy') {
     const sky = find(mood === 'sunny' ? 'Sun' : 'Cloud');
+    const height = (mood === 'sunny' ? 2.46 : 2.57) + (kind === 'game' ? .121 : 0);
     return t => {
-      sky.position.y = (mood === 'sunny' ? 2.46 : 2.57) + .048 * Math.sin(t * 1.9);
+      sky.position.y = height + .048 * Math.sin(t * 1.9);
       if (mood === 'sunny') sky.rotation.z = .19 * t;
     };
   }
@@ -142,7 +157,7 @@ function weather(root, mood) {
   };
 }
 
-export function mountPip(canvas, mood, setPose) {
+export function mountPip(canvas, mood, kind, layer, setPose) {
   let gl;
   try {
     gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
@@ -155,7 +170,7 @@ export function mountPip(canvas, mood, setPose) {
   let stopped = false;
   const scene = new THREE.Scene();
   // Leave headroom for the pom-pom and umbrella at the top of the hop.
-  const radius = { rain: 1.82, wind: 1.82, snow: 1.77, cold: 1.77 }[mood] ?? 1.7;
+  const radius = { rain: 1.82, wind: 1.82, snow: 1.77, cold: 1.77 }[mood] ?? (kind === 'game' ? 1.76 : 1.7);
   const camera = new THREE.OrthographicCamera(-radius, radius, radius, -radius, .1, 30);
   camera.position.set(0, 2.52, 10);
   camera.lookAt(0, radius - .25, 0);
@@ -236,8 +251,8 @@ export function mountPip(canvas, mood, setPose) {
     shadow = groundShadow();
     scene.add(root, shadow, keyLight, new THREE.HemisphereLight(0xffffff, 0xded3ed, Math.PI * .32));
     bird = root.getObjectByName('Pip');
-    dress(root, mood);
-    updateWeather = weather(root, mood);
+    dress(root, mood, kind, layer);
+    updateWeather = weather(root, mood, kind, layer);
     mixer = new THREE.AnimationMixer(root);
     mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Idle')).play();
     hop = mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Hop')).setLoop(THREE.LoopOnce, 1);

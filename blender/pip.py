@@ -237,6 +237,150 @@ for s in (-1, 1):
     arm.rotation_euler.z = -.49*s
 
 
+# Trip wardrobe. Keep the chest open between the jacket panels so the event
+# is still readable in bad weather. The fabric colours are swapped in pip3d.js.
+lilac = paint('Lilac', 'B8A4DF')
+jersey = paint('Jersey', '8BBBE2')
+shell = paint('Shell', 'B5CFEA')
+shirt = part('Shirt', body)
+cut = [(.216, .54), (.25, .63), (.329, .748), (.456, .881),
+       (.61, .985), (.775, 1.053), (.91, 1.079), (.975, 1.076)]
+rings('Tee', shirt, (0, 0, 0), jersey, [(z, r, .85*r, 0, 0) for z, r in cut], 32)
+arc('Neck', shirt, (0, 0, .953), 1.07, .907, .036, cream, outline=False)
+
+
+def radius_at(z):
+    for (bottom, r0), (top, r1) in zip(cut, cut[1:]):
+        if bottom <= z <= top:
+            return r0 + (r1-r0)*(z-bottom)/(top-bottom)
+    raise ValueError(z)
+
+
+def panel(name, parent, color, start, end, lift, rows=cut):
+    """Wrap a panel around the shirt, using angles measured from the front."""
+    verts, faces = [], []
+    steps = max(3, round(10*(end-start)))
+    for z, r in rows:
+        for i in range(steps+1):
+            a = start + i*(end-start)/steps
+            v = len(verts)
+            verts.append(((r+lift)*sin(a), -.85*(r+lift)*cos(a), z))
+            if i and v > steps:
+                faces.append((v-steps-2, v-steps-1, v, v-1))
+    return surface(name, parent, (0, 0, 0), color, verts, faces, False)
+
+
+def fabric(name, parent, color, corners):
+    """Subdivide patches so the middle of a diagonal doesn't sink into the belly."""
+    def lerp(a, b, t):
+        return tuple(x + (y-x)*t for x, y in zip(a, b))
+    bl, br, tr, tl = corners
+    verts, faces = [], []
+    for j in range(5):
+        left, right = lerp(bl, tl, j/4), lerp(br, tr, j/4)
+        for i in range(5):
+            a, z = lerp(left, right, i/4)
+            r = radius_at(z) + .024
+            v = len(verts)
+            verts.append((r*sin(a), -.85*r*cos(a), z))
+            if i and j:
+                faces.append((v-6, v-5, v, v-1))
+    return surface(name, parent, (0, 0, 0), color, verts, faces, False)
+
+
+jacket = part('Jacket', body)
+panel('JacketBack', jacket, shell, .563, 2*pi-.563, .054)
+for s, joint in zip((-1, 1), wings):
+    start = .50 if s == 1 else -.57
+    panel('Zip', jacket, cream, start, start+.07, .065)
+    sleeve = part('Sleeve' + ('L' if s < 0 else 'R'), joint)
+    oval('Shoulder', sleeve, (s*.088, -.094, -.174), (.22, .285, .254), shell, -s*.415)
+    cuff = arc('SleeveHem', sleeve, (s*.145, -.094, -.296), .195, .257, .026,
+               cream, steps=18, outline=False, sides=5)
+    cuff.rotation_euler.y = -s*.415
+
+# Soft collar and stitched baffles distinguish the winter coat from the windbreaker.
+quilt = part('Quilt', jacket)
+for s in (-1, 1):
+    start, end = (.57, 1.46) if s == 1 else (-1.46, -.57)
+    for z in (.51, .714):
+        panel('Seam', quilt, lilac, start, end, .067, [(h, radius_at(h)) for h in (z-.014, z+.014)])
+    lapel = oval('FleeceCollar', quilt, (s*.75, -.717, .96), (.227, .099, .084), cream, -s*.075, False)
+    lapel.rotation_euler.z = s*.73
+
+smart = part('smart', body)
+panel('Shirtfront', smart, cream, -.252, .252, .025)
+for s in (-1, 1):
+    oval('Bow', smart, (s*.216, -.959, .768), (.202, .115, .167), coral, s*.19)
+oval('TieKnot', smart, (0, -1.028, .768), (.113, .105, .113), red)
+for z, y in [(.516, -.821), (.391, -.724)]:
+    oval('Button', smart, (0, y, z), (.046, .048, .046), navy, outline=False, steps=12)
+
+night = part('night', body)
+# A five-point applique with a slightly raised centre.
+verts = [(0, -.943, .658)]
+for i in range(10):
+    a = 2*pi*i/10 + .12
+    r = .304 if i % 2 == 0 else .143
+    verts.append((-r*sin(a), -.895 - .23*r*cos(a), .66+r*cos(a)))
+surface('Star', night, (0, 0, 0), yellow, verts, [(0, i+1, (i+1)%10+1) for i in range(10)], False)
+for s in (-1, 1):
+    for a, z in [(.38, .78), (.35, .49), (.79, .68)]:
+        fabric('Confetti', night, cream, [(a*s-.058, z), (a*s, z-.074),
+                                         (a*s+.058, z), (a*s, z+.074)])
+
+game = part('game', body)
+for s in (-1, 1):
+    start = .343 if s > 0 else -.456
+    panel('TeamStripe', game, cream, start, start+.113, .023)
+fabric('SevenTop', game, cream, [(-.204, .752), (.21, .752), (.21, .878), (-.204, .878)])
+fabric('Seven', game, cream, [(-.22, .372), (-.038, .372), (.21, .752), (.05, .752)])
+cap = part('Ballcap', game, (0, 0, 1.854))
+cap.rotation_euler.y = -.099
+rings('Crown', cap, (0, 0, 0), navy, [(0, .837, .738, 0, 0), (.154, .816, .72, 0, 0),
+    (.322, .713, .611, 0, 0), (.48, .506, .435, 0, 0), (.553, .203, .174, 0, 0),
+    (.565, .049, .048, 0, 0)])
+oval('Brim', cap, (0, -.632, .012), (.802, .545, .068), blue, steps=24)
+oval('TopButton', cap, (0, 0, .562), (.088, .088, .059), blue, outline=False)
+
+active = part('active', body)
+for s in (-1, 1):
+    points = [(0, .42), (.46*s, .665), (.46*s, .817), (0, .579)]
+    fabric('Chevron', active, cream, points[::s])
+band = part('Headband', active)
+arc('Sweatband', band, (0, 0, 1.796), .746, .636, .098, coral, scale=1.3)
+arc('Tape', band, (0, 0, 1.796), .834, .723, .029, cream, outline=False, sides=6)
+
+travel = part('travel', body)
+pack = part('Backpack', travel, (.477, .516, .976))
+rings('Bag', pack, (0, 0, 0), fruit, [(-.67, .538, .28, 0, 0), (-.59, .715, .39, 0, 0),
+    (-.31, .739, .402, 0, 0), (.236, .734, .394, 0, 0), (.477, .609, .354, 0, 0),
+    (.575, .432, .325, 0, 0), (.612, .243, .21, 0, 0)])
+oval('SidePocket', pack, (.687, -.039, -.237), (.166, .256, .254), red)
+oval('Bedroll', pack, (.031, 0, .562), (.732, .221, .211), lilac, steps=20)
+for s in (-1, 1):
+    start = .235 if s == 1 else -.445
+    panel('Strap', travel, fruit, start, start+.21, .074)
+    buckle = oval('Buckle', travel, (s*.36, -.887, .637), (.128, .055, .07), navy, outline=False)
+    buckle.rotation_euler.z = s*.31
+
+# Shoes follow the feet, which hop but don't stretch with the breathing torso.
+shoes = part('Sneakers', pip)
+for s in (-1, 1):
+    shoe = part('Trainer', shoes, (s*.414, -.23, 0))
+    shoe.rotation_euler.z = s*.105
+    rings('Sole', shoe, (0, 0, 0), cream, [(.008, .24, .31, 0, 0), (.04, .309, .392, 0, 0),
+        (.087, .311, .397, 0, 0)], 18)
+    rings('Upper', shoe, (0, 0, 0), red, [(.087, .311, .395, 0, 0), (.153, .299, .382, 0, 0),
+        (.228, .251, .314, 0, 0), (.278, .159, .211, 0, 0)], 18, False)
+    for y, z in [(-.382, .16), (-.338, .212)]:
+        oval('Lace', shoe, (0, y, z), (.115, .027, .022), cream, outline=False, steps=12)
+
+casual = part('casual', body)
+for z in (.535, .78):
+    panel('Stripe', casual, cream, 0, 2*pi, .013, [(h, radius_at(h)) for h in (z-.05, z, z+.05)])
+
+
 # Scenery is separate from the bird, so it stays in the sky during a hop.
 sun = part('Sun', None, (1.117, .28, 2.48))
 oval('Disk', sun, (0, 0, 0), (.295, .18, .295), yellow, steps=20)
