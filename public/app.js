@@ -43,6 +43,14 @@ function focusItem(item) {
 }
 
 let feed = { items: [], sources: [] };
+// What is on screen now. Polling only redraws when something changed, so popups and reading are not interrupted.
+const shown = { feed: '', day: '', brief: '' };
+const changed = (part, data) => {
+  const next = JSON.stringify(data);
+  if (shown[part] === next) return false;
+  shown[part] = next;
+  return true;
+};
 let filter = 'all';
 
 function renderFeed() {
@@ -73,29 +81,151 @@ async function refresh() {
     const up = feed.sources.filter(s => s.ok).length;
     const down = feed.sources.filter(s => !s.ok).map(s => s.name);
     $('health').textContent = `${up} of ${feed.sources.length} live sources answering, checked ${clock(new Date().toISOString())}${down.length ? `. Not answering: ${down.join(', ')}` : ''}`;
-    renderFeed();
+    if (changed('feed', feed.items)) renderFeed();
   } catch {
     $('health').textContent = 'Lost the connection to the live feeds. Retrying in a minute.';
   }
 }
 
+/** Buttons and links that show where a claim came from. */
+const proofs = (ids, sources) => el('div', { class: 'proof' }, ...ids.slice(0, 3).map(id => {
+  const item = sources[id];
+  return item.lat
+    ? el('button', { type: 'button', title: item.detail, onclick: () => focusItem(item) }, `Show on map: ${item.source}`)
+    : link(item.url, item.source);
+}));
+const claims = (list, sources) => el('ul', { class: 'reasons' }, ...list.map(c => el('li', {}, el('p', {}, c.text), proofs(c.sourceIds, sources))));
+
+async function loadBrief() {
+  try {
+    const response = await fetch('/api/brief');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    if (!changed('brief', data)) return;
+    $('brief').replaceChildren(el('div', { class: 'brief' },
+      el('h2', {}, data.headline),
+      el('p', { class: 'math' }, `Claude read ${data.checked} live items at ${clock(data.at)}.`),
+      claims(data.points, data.sources),
+    ));
+  } catch (error) {
+    shown.brief = '';
+    $('brief').replaceChildren(el('p', { class: 'error' }, error.message || 'No briefing yet. Retrying shortly.'));
+    setTimeout(loadBrief, 20_000);
+  }
+}
+
+const WORDS = { clear: "You're clear", leave_early: 'Leave early', rethink: 'Rethink this one' };
+const TOLL_PAGE = 'https://wsdot.wa.gov/travel/roads-bridges/toll-roads-bridges-tunnels';
+const dayName = iso => {
+  const day = date => new Date(date).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
+  if (day(iso) === day(Date.now())) return 'today';
+  if (day(iso) === day(Date.now() + 86_400_000)) return 'tomorrow';
+  return new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long' });
+};
+
+function drawRoute(trip, sources) {
+  if (!map) return;
+  tripLayer.clearLayers();
+  const route = L.polyline(trip.route, { color: token('--accent'), weight: 5, opacity: 0.9 }).addTo(tripLayer);
+  for (const item of [...(trip.onRoute ?? []), ...Object.values(sources)]) if (item.lat) dot(item, tripLayer, 9);
+  for (const lot of trip.garages ?? []) dot({ ...lot, severity: 1 }, tripLayer, 6);
+  if (trip.to) L.marker(trip.to).bindPopup(el('strong', {}, trip.title)).addTo(tripLayer);
+  map.fitBounds(route.getBounds(), { padding: [40, 40] });
+}
+
+const tollLine = tolls => tolls.length
+  ? el('p', {}, `${tolls.join('. ')}. `, link(TOLL_PAGE, 'Current rates'))
+  : el('p', {}, 'No tolls on this route.');
+
+const section = (title, ...body) => el('div', { class: 'extra' }, el('h3', {}, title), ...body);
+
+function eventCard(trip, sources) {
+  const onRoute = trip.onRoute.length
+    ? el('ul', {}, ...trip.onRoute.map(item => el('li', {},
+      el('p', {}, item.detail.length > 150 ? `${item.detail.slice(0, 147)}...` : item.detail),
+      el('div', { class: 'proof' }, el('button', { type: 'button', onclick: () => { drawRoute(trip, sources); focusItem(item); } }, `Show on map: ${item.source}`)))))
+    : el('p', {}, 'No lane closures or collisions reported on this route.');
+  return el('article', { class: 'event' },
+    el('header', {}, el('h2', {}, trip.title), el('p', {}, `${clock(trip.start)} ${dayName(trip.start)}, ${trip.location}`)),
+    el('div', { class: 'verdict', 'data-level': trip.verdict },
+      el('h3', {}, `${WORDS[trip.verdict]}. Leave by`),
+      el('span', { class: 'leave' }, clock(trip.leaveBy)),
+      el('p', {}, trip.headline),
+      el('p', { class: 'math' }, `${trip.driveMinutes} min drive without traffic, plus ${trip.bufferMinutes} min spare, from ${trip.from}.`),
+      trip.clash ? el('p', { class: 'clash' }, trip.clash) : undefined,
+      el('ul', { class: 'conditions' }, ...trip.conditions.map(c => el('li', {}, el('strong', {}, c.title), el('span', {}, c.detail)))),
+      section('On your route', onRoute),
+      section('Tolls', tollLine(trip.tolls)),
+      trip.reasons.length ? claims(trip.reasons, sources) : undefined,
+      trip.parking ? section('Parking', el('p', {}, trip.parking)) : undefined,
+      trip.transit ? section('Without the car', el('p', {}, trip.transit)) : undefined,
+      trip.bring ? section('Bring', el('p', {}, trip.bring)) : undefined,
+    ),
+    el('button', { type: 'button', class: 'show', onclick: () => { drawRoute(trip, sources); $('map').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, 'Show this route on the map'),
+  );
+}
+
+/** The browser's position. Resolves to nothing if the person declines or it takes too long. */
+const whereAmI = new Promise(resolve => {
+  if (!navigator.geolocation) return resolve();
+  setTimeout(resolve, 8000);
+  navigator.geolocation.getCurrentPosition(
+    p => resolve({ lat: p.coords.latitude.toFixed(3), lon: p.coords.longitude.toFixed(3) }),
+    () => resolve(), { timeout: 7000, maximumAge: 300_000 });
+});
+
+let sample = new URLSearchParams(location.search).has('sample');
+let drawn = '';
+
+const useSample = on => {
+  sample = on;
+  drawn = '';
+  shown.day = '';
+  tripLayer?.clearLayers();
+  $('day').replaceChildren(el('p', { class: 'working' }, 'Checking the live feeds for each place. About 20 seconds.'));
+  loadDay();
+};
+
+async function loadDay() {
+  const wanted = sample;
+  try {
+    const query = new URLSearchParams({ ...(await whereAmI), ...(wanted ? { sample: '1' } : {}) });
+    const response = await fetch(`/api/day?${query}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    if (wanted !== sample) return;
+    // A sample day moves with the clock, so compare what a person would see, not raw timestamps.
+    if (!changed('day', [wanted, data.allowed, data.origin, data.here, data.skipped, data.events.map(e => [e.title, e.leaveBy, e.headline])])) return;
+    const parts = [];
+    if (wanted) parts.push(el('div', { class: 'note' }, el('span', {}, 'Sample day, not your calendar.'), el('button', { type: 'button', onclick: () => useSample(false) }, 'Use my calendar')));
+    if (data.here?.length) parts.push(el('p', { class: 'note' }, `Now at ${data.origin}: ${data.here.map(c => c.title).join('. ')}.`));
+    if (!data.events.length) {
+      parts.push(el('div', { class: 'empty' },
+        el('p', {}, data.allowed ? 'Nothing with a place in the next 48 hours. Add a location to an event in Calendar and it shows up here within a minute.' : 'Calendar access is off. Turn on Heads Up under System Settings, Privacy and Security, Calendars.'),
+        el('button', { type: 'button', onclick: () => useSample(true) }, 'Show a sample day')));
+    }
+    parts.push(...data.events.map(trip => eventCard(trip, data.sources)));
+    for (const skip of data.skipped ?? []) parts.push(el('p', { class: 'note' }, `${skip.title}: ${skip.why.toLowerCase()}.`));
+    $('day').replaceChildren(...parts);
+    const first = data.events[0];
+    if (first && drawn !== first.location + first.start) {
+      drawn = first.location + first.start;
+      drawRoute(first, data.sources);
+    }
+  } catch (error) {
+    shown.day = '';
+    $('day').replaceChildren(el('p', { class: 'error' }, error.message || 'Could not check your day. Retrying shortly.'));
+  }
+}
+
 function renderVerdict(trip) {
-  const words = { clear: "You're clear", leave_early: 'Leave early', rethink: 'Rethink this one' };
-  const reasons = trip.reasons.map(reason => el('li', {},
-    el('p', {}, reason.text),
-    el('div', { class: 'proof' }, ...reason.sourceIds.slice(0, 3).map(id => {
-      const item = trip.sources[id];
-      return item.lat
-        ? el('button', { type: 'button', title: item.detail, onclick: () => focusItem(item) }, `Show on map: ${item.source}`)
-        : link(item.url, item.source);
-    })),
-  ));
-  $('answer').replaceChildren(el('div', { class: 'verdict', 'data-level': trip.verdict },
-    el('h2', {}, `${words[trip.verdict]}. Leave by`),
+    $('answer').replaceChildren(el('div', { class: 'verdict', 'data-level': trip.verdict },
+    el('h2', {}, `${WORDS[trip.verdict]}. Leave by`),
     el('span', { class: 'leave' }, clock(trip.leaveBy)),
     el('p', {}, trip.headline),
     el('p', { class: 'math' }, `${trip.driveMinutes} min drive plus ${trip.bufferMinutes} min buffer. Checked ${trip.checked} of ${trip.scanned} live items.`),
-    reasons.length ? el('ul', { class: 'reasons' }, ...reasons) : undefined,
+    trip.reasons.length ? claims(trip.reasons, trip.sources) : undefined,
+    section('Tolls', tollLine(trip.tolls)),
     el('div', { class: 'extra' }, el('h3', {}, 'Parking'), el('p', {}, trip.parking)),
     el('div', { class: 'extra' }, el('h3', {}, 'Without the car'), el('p', {}, trip.transit)),
   ));
@@ -145,4 +275,8 @@ soon.setMinutes(0, 0, 0);
 $('arrive').value = new Date(soon.getTime() - soon.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 refresh();
+loadDay();
+loadBrief();
+setInterval(loadDay, 60_000);
 setInterval(refresh, 60_000);
+setInterval(loadBrief, 5 * 60_000);

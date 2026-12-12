@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>Heads Up: Seattle live</title>
   <meta name="description" content="Live Seattle highway, street, bus, weather and event updates, checked against your trip.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -19,22 +20,28 @@
 
   <main class="shell">
     <section class="trip" aria-labelledby="ask">
-      <h1 id="ask">Can you get there on time?</h1>
-      <p class="lede">Live roads, buses, weather and events, checked against your route.</p>
+      <h1 id="ask">Your day, checked.</h1>
+      <p class="lede">Every place on your calendar, against what is happening now.</p>
       <noscript><p class="error">Turn on JavaScript to see the live feeds.</p></noscript>
 
-      <form id="form">
-        <label for="from">From</label>
-        <input id="from" name="from" value="Capitol Hill, Seattle" maxlength="120" required autocomplete="off">
-        <label for="to">To</label>
-        <input id="to" name="to" value="Lumen Field" maxlength="120" required autocomplete="off">
-        <div class="picks" id="picks" aria-label="Popular destinations"></div>
-        <label for="arrive">Arrive by</label>
-        <input id="arrive" name="arrive" type="datetime-local" required>
-        <button class="go" id="go" type="submit">Check my trip</button>
-      </form>
+      <div id="day" aria-live="polite"><p class="working">Reading your calendar and the live feeds. About 20 seconds.</p></div>
 
-      <div id="answer" aria-live="polite"></div>
+      <div id="brief" aria-live="polite"></div>
+
+      <details class="manual">
+        <summary>Check somewhere else</summary>
+        <form id="form">
+          <label for="from">From</label>
+          <input id="from" name="from" value="Capitol Hill, Seattle" maxlength="120" required autocomplete="off">
+          <label for="to">To</label>
+          <input id="to" name="to" value="Lumen Field" maxlength="120" required autocomplete="off">
+          <div class="picks" id="picks" aria-label="Popular destinations"></div>
+          <label for="arrive">Arrive by</label>
+          <input id="arrive" name="arrive" type="datetime-local" required>
+          <button class="go" id="go" type="submit">Check my trip</button>
+        </form>
+        <div id="answer" aria-live="polite"></div>
+      </details>
     </section>
 
     <section class="stage" aria-label="Map of live conditions">

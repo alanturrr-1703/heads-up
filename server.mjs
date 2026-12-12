@@ -1,10 +1,11 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import Anthropic from '@anthropic-ai/sdk';
 import { liveFeed } from './lib/feeds.mjs';
-import { TripError, briefTrip } from './lib/brief.mjs';
+import { TripError, briefTrip, cityBrief } from './lib/brief.mjs';
+import { planDay } from './lib/day.mjs';
 
 const PORT = Number(process.env.PORT ?? 4173);
+const HOME = process.env.HOME_ADDRESS ?? 'Capitol Hill, Seattle';
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -26,13 +27,22 @@ async function readBody(request) {
 }
 
 createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname;
   try {
+    const { pathname: path, searchParams } = new URL(request.url, 'http://localhost');
+    // The API serves calendar data, so answer only to this machine's own address (stops DNS rebinding).
+    if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(request.headers.host)) return send(response, 403, { error: 'Open this on 127.0.0.1.' });
     if (request.method === 'GET' && FILES[path]) {
       const [file, type] = FILES[path];
       return send(response, 200, await readFile(new URL(`public/${file}`, import.meta.url)), type);
     }
     if (request.method === 'GET' && path === '/api/live') return send(response, 200, await liveFeed());
+    if (request.method === 'GET' && path === '/api/brief') return send(response, 200, await cityBrief());
+    if (request.method === 'GET' && path === '/api/day') {
+      // The browser's own position, if the person allowed it. Ignored unless it is around Seattle.
+      const [lat, lon] = [Number(searchParams.get('lat')), Number(searchParams.get('lon'))];
+      const here = lat > 46.8 && lat < 48.4 && lon > -123.2 && lon < -121.4 ? [lat, lon] : undefined;
+      return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample') }));
+    }
     if (request.method === 'POST' && path === '/api/trip') {
       if (request.headers['content-type'] !== 'application/json') return send(response, 415, { error: 'Send JSON.' });
       const { from, to, arrive } = await readBody(request);
@@ -44,7 +54,12 @@ createServer(async (request, response) => {
   } catch (error) {
     if (error instanceof TripError || error instanceof SyntaxError) return send(response, 400, { error: error.message });
     console.error(error.message);
-    const noKey = error instanceof Anthropic.AuthenticationError || /authentication|apiKey|api key/i.test(error.message);
-    send(response, 502, { error: noKey ? 'Claude is not signed in on the server yet.' : 'A live service did not answer. Try again.' });
+    const claude = error.message.startsWith('Claude');
+    send(response, 502, { error: claude ? 'Claude did not answer. Try again in a moment.' : 'A live service did not answer. Try again.' });
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`Heads Up at http://127.0.0.1:${PORT}`));
+}).listen(PORT, '127.0.0.1', () => {
+  console.log(`Heads Up at http://127.0.0.1:${PORT}`);
+  // Have the first briefing ready before anyone opens the page.
+  cityBrief().catch(error => console.error(error.message));
+  planDay({ home: HOME, sample: false }).catch(error => console.error(error.message));
+});
