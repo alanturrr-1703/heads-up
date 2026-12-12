@@ -5,3 +5,5 @@ body > .pet.movable { position: fixed; z-index: 900; user-select: none; }
 .pet.movable.landed svg, .pet.movable.landed canvas { animation: land 0.45s ease-out; }
 @keyframes dangle { from { translate: 0 -4px; } to { translate: 0 4px; } }
 @keyframes land { 30% { scale: 1.16 0.84; translate: 0 8px; } 60% { scale: 0.93 1.09; translate: 0 -10px; } }
+/* Leaves the map's required credit line readable until the person moves Pip. */
+body > .pet.movable { bottom: 2.75rem; }

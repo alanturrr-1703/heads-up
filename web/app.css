@@ -132,6 +132,9 @@ input { font: inherit; color: inherit; min-height: 2.75rem; width: 100%; min-wid
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .more { margin-top: 1rem; }
+  /* Three header controls on one phone row. */
+  .tools { gap: 0.25rem; }
+  .tools button { padding: 0 0.5rem; }
   .stage { grid-column: 1; grid-row: auto; position: relative; top: 0; margin-top: 1rem; }
   .pet { width: 8rem; }
   #map { height: 50vh; min-height: 18rem; }
