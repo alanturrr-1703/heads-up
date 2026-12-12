@@ -41,7 +41,7 @@ createServer(async (request, response) => {
       // The browser's own position, if the person allowed it. Ignored unless it is around Seattle.
       const [lat, lon] = [Number(searchParams.get('lat')), Number(searchParams.get('lon'))];
       const here = lat > 46.8 && lat < 48.4 && lon > -123.2 && lon < -121.4 ? [lat, lon] : undefined;
-      return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample') }));
+      return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample'), source: searchParams.get('source') }));
     }
     if (request.method === 'POST' && path === '/api/trip') {
       if (request.headers['content-type'] !== 'application/json') return send(response, 415, { error: 'Send JSON.' });
