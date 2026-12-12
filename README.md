@@ -4,6 +4,8 @@ It reads your calendar and tells you when to leave, and why.
 
 ![Heads Up showing a sample day](docs/screenshot.png)
 
+[Watch the 82 second demo video](docs/demo.mp4)
+
 The screen shows one answer: how long until you leave. Under it:
 
 - alerts for that trip, coloured light yellow (worth knowing), orange (important) or red (critical)
