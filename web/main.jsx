@@ -119,6 +119,7 @@ function Focus({ trip, now, sources, onShow }) {
     <p className="what"><strong>{trip.title}</strong> {clock(trip.start)} {dayName(trip.start)}</p>
     <h1 className="count" data-late={late || undefined}>{countdown(trip.leaveBy, now)}</h1>
     <p className="at">{late ? `Was due ${clock(trip.leaveBy)}. ` : wait < SOON && `At ${clock(trip.leaveBy)}. `}{trip.driveMinutes} min drive + {trip.bufferMinutes} min spare from {trip.from}.</p>
+    {!late && <p>Start getting ready at <strong>{clock(Date.parse(trip.leaveBy) - 10 * 60_000)}</strong>.</p>}
     {alerts.length
       ? <section aria-label="Heads up for this trip"><Claims list={alerts} sources={sources} onShow={onShow} /></section>
       : <p>Nothing in the way.</p>}
