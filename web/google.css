@@ -1,0 +1,5 @@
+/* Hallmark v2.0.0 | app screen | Google Calendar connection */
+/* Keep the private field and its action aligned on small screens. */
+.connect .google-calendar { width: min(100%, 26rem); min-width: 0; }
+.google-calendar input { font-size: 1rem; }
+#root .google-calendar > button { justify-content: center; min-height: 2.75rem; color: var(--on-accent); }

@@ -4,6 +4,7 @@ import { liveFeed } from './lib/feeds.mjs';
 import { TripError, briefTrip, cityBrief } from './lib/brief.mjs';
 import { planDay } from './lib/day.mjs';
 import { keyStatus, removeKey, saveKey } from './lib/key.mjs';
+import { CalendarError, googleCalendar } from './lib/google.mjs';
 
 const PORT = Number(process.env.PORT ?? 4173);
 const HOME = process.env.HOME_ADDRESS ?? 'Capitol Hill, Seattle';
@@ -24,7 +25,20 @@ async function readBody(request) {
     raw += chunk;
     if (raw.length > 2000) throw new TripError('That request is too long.');
   }
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // JSON.parse errors may quote part of a submitted secret.
+    throw new TripError('Send valid JSON.');
+  }
+}
+
+// Both settings update the same .env file. Serialize writes so neither gets lost.
+let settingsQueue = Promise.resolve();
+function changeSetting(change) {
+  const result = settingsQueue.then(change);
+  settingsQueue = result.catch(() => {});
+  return result;
 }
 
 // Nothing should reach this, but one stray rejection must not take the demo down.
@@ -47,12 +61,16 @@ createServer(async (request, response) => {
       const here = lat > 46.8 && lat < 48.4 && lon > -123.2 && lon < -121.4 ? [lat, lon] : undefined;
       return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample'), source: searchParams.get('source') }));
     }
-    if (path === '/api/key') {
+    if (path === '/api/key' || path === '/api/google') {
       const origin = request.headers.origin;
       if (origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) return send(response, 403, { error: 'Not allowed.' });
-      if (request.method === 'GET') return send(response, 200, keyStatus());
-      if (request.method === 'DELETE') return send(response, 200, await removeKey());
-      if (request.method === 'POST' && request.headers['content-type'] === 'application/json') return send(response, 200, await saveKey((await readBody(request))?.key));
+      const google = path === '/api/google';
+      if (request.method === 'GET') return send(response, 200, google ? await googleCalendar.status() : keyStatus());
+      if (request.method === 'DELETE') return send(response, 200, await changeSetting(google ? googleCalendar.remove : removeKey));
+      if (request.method === 'POST' && request.headers['content-type'] === 'application/json') {
+        const body = await readBody(request);
+        return send(response, 200, await changeSetting(() => google ? googleCalendar.save(body?.url) : saveKey(body?.key)));
+      }
     }
     if (request.method === 'POST' && path === '/api/trip') {
       if (request.headers['content-type'] !== 'application/json') return send(response, 415, { error: 'Send JSON.' });
@@ -63,7 +81,7 @@ createServer(async (request, response) => {
     }
     send(response, 404, { error: 'Not found.' });
   } catch (error) {
-    if (error instanceof TripError || error instanceof SyntaxError) return send(response, 400, { error: error.message });
+    if (error instanceof TripError || error instanceof CalendarError || error instanceof SyntaxError) return send(response, 400, { error: error.message });
     console.error(error.message);
     const claude = error.message.startsWith('Claude');
     send(response, 502, { error: claude ? 'Claude did not answer. Try again in a moment.' : 'A live service did not answer. Try again.' });

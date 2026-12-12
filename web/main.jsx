@@ -3,6 +3,7 @@ import '@openuidev/react-ui/index.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
+import './google.css';
 import { Pet } from './Pet.jsx';
 import { ClaudeKey } from './Key.jsx';
 
@@ -205,7 +206,7 @@ function MapView({ trip, sources, shown }) {
   return <div id="map" ref={node} />;
 }
 
-const KINDS = [['road', 'Roads'], ['incident', 'Crashes'], ['transit', 'Buses'], ['event', 'Events'], ['parking', 'Parking']];
+const KINDS = [['road', 'Roads'], ['incident', 'Crashes'], ['transit', 'Transit'], ['event', 'Events'], ['parking', 'Parking']];
 
 function Feed({ data, onShow }) {
   const [kind, setKind] = useState('road');
@@ -269,10 +270,68 @@ function ThemeSwitch() {
   </button>;
 }
 
-const SOURCES = { mac: 'Mac Calendar', claude: 'Claude Code calendar' };
+const SOURCES = { mac: 'Mac Calendar', google: 'Google Calendar', claude: 'Claude Code calendar' };
 const ACCOUNTS = 'x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension';
 
-function Connect({ source, day, error, sample, onPick, onSample }) {
+function GoogleCalendar({ day, onChange }) {
+  const [saved, setSaved] = useState();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    getJson('/api/google').then(setSaved, failure => setError(failure.message));
+    return () => { active.current = false; };
+  }, []);
+
+  async function change(form) {
+    setBusy(true);
+    setError('');
+    try {
+      const options = form ? {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: new FormData(form).get('url') }),
+      } : { method: 'DELETE' };
+      const result = await getJson('/api/google', options);
+      // A slow verification must not switch back from a different calendar.
+      if (!active.current) return;
+      form?.reset();
+      setSaved(result);
+      onChange();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const count = day?.calendarCount ?? saved?.count;
+  let status = 'Checking Google Calendar.';
+  if (day?.allowed === false) status = 'Google Calendar did not answer. Check the address or try again in a minute.';
+  else if (count !== undefined) status = `Connected. ${count} timed ${count === 1 ? 'event' : 'events'} with a location in the next 48 hours.`;
+  return <>
+    {!saved && !error && <p role="status">Checking Google Calendar.</p>}
+    {saved?.connected && <>
+      <p role="status"><strong>{status}</strong></p>
+      <button type="button" className="source" disabled={busy} onClick={() => change()}>Remove Google Calendar</button>
+    </>}
+    {saved?.connected === false && <>
+      <ol>
+        <li>Open <a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener noreferrer">Google Calendar settings</a> and choose your calendar.</li>
+        <li>Under <strong>Integrate calendar</strong>, copy <strong>Secret address in iCal format</strong>.</li>
+        <li>Paste it below and press Save.</li>
+      </ol>
+      <form className="google-calendar" onSubmit={event => { event.preventDefault(); change(event.currentTarget); }}>
+        <label>Secret iCal address<input name="url" type="password" autoComplete="off" spellCheck="false" maxLength="1800" required /></label>
+        <Button type="submit" variant="primary" size="large" disabled={busy}>{busy ? 'Checking calendar' : 'Save'}</Button>
+      </form>
+    </>}
+    {error && <p className="clash" role="alert">{error}</p>}
+    <p className="quiet">Keep this address private. Event titles stay on this Mac. We share places and times to plan trips.</p>
+  </>;
+}
+
+function Connect({ source, day, error, sample, onPick, onSample, onGoogleChange }) {
   const status = () => {
     if (sample) return 'Showing a sample day. Pick your calendar.';
     if (!day) return error ?? 'Checking. Up to a minute.';
@@ -284,14 +343,14 @@ function Connect({ source, day, error, sample, onPick, onSample }) {
     <div className="filters" role="group" aria-label="Calendar to use">
       {Object.entries(SOURCES).map(([id, label]) => <button key={id} type="button" aria-pressed={id === source} onClick={() => onPick(id)}>{label}</button>)}
     </div>
-    <p role="status"><strong>{status()}</strong></p>
-    {source === 'mac'
-      ? <ol>
+    {(source !== 'google' || sample) && <p role="status"><strong>{status()}</strong></p>}
+    {source === 'google' && !sample && <GoogleCalendar day={day} onChange={onGoogleChange} />}
+    {source === 'mac' && <ol>
           <li><a href={ACCOUNTS}>Add your Google account to this Mac</a>, Calendars on.</li>
           <li>Give an event a place.</li>
           <li>Wait one minute. It appears here.</li>
-        </ol>
-      : <ol>
+        </ol>}
+    {source === 'claude' && <ol>
           <li><a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Connect Google Calendar in Claude</a>.</li>
           <li>Turn claude.ai connectors on in Claude Code.</li>
           <li>Give an event a place.</li>
@@ -301,7 +360,10 @@ function Connect({ source, day, error, sample, onPick, onSample }) {
 }
 
 function App() {
-  const [source, setSource] = useState(() => (localStorage.getItem('calendar') === 'claude' ? 'claude' : 'mac'));
+  const [source, setSource] = useState(() => {
+    const saved = localStorage.getItem('calendar');
+    return Object.hasOwn(SOURCES, saved) ? saved : 'mac';
+  });
   const [connecting, setConnecting] = useState(false);
   const [sample, setSample] = useState(() => new URLSearchParams(location.search).has('sample'));
   const [picked, setPicked] = useState(0);
@@ -319,12 +381,23 @@ function App() {
   // Each trip leaves from the person's position unless it follows straight on from another event.
   const events = (day.data?.events ?? []).map(e => ({ ...e, origin: e.from === 'your location' ? '' : e.from }));
   const trip = manual?.trip ?? events[picked] ?? events[0];
+  // The one thing that matters most right now follows Pip around: a clash beats everything.
+  const clash = !manual && events.find(e => e.clash)?.clash;
+  const note = trip && [...(clash ? [{ text: clash, level: 3 }] : []), ...(trip.reasons ?? [])].sort((a, b) => b.level - a.level)[0];
   const sources = manual?.sources ?? day.data?.sources ?? {};
   const empty = Boolean(day.data) && !trip;
   const skipped = (!manual && day.data?.skipped) || [];
   const show = item => setShown({ ...item });
   const sampleDay = on => { setSample(on); setPicked(0); setManual(); };
-  const pick = id => { localStorage.setItem('calendar', id); setSource(id); sampleDay(false); };
+  const pick = id => {
+    localStorage.setItem('calendar', id);
+    setSource(id);
+    if (id === 'google') setConnecting(true);
+    sampleDay(false);
+  };
+  // Keep the form mounted while the first day loads, including an empty day.
+  const googleOpen = source === 'google' && !sample && (connecting || empty);
+  const googleChanged = () => { setConnecting(true); sampleDay(false); day.retry(); };
 
   const cityPoints = brief.data
     ? <Claims list={brief.data.points} sources={brief.data.sources} onShow={show} />
@@ -340,7 +413,7 @@ function App() {
         <ThemeSwitch />
       </div>
     </header>
-    {connecting && !empty && <Connect source={source} day={day.data} error={day.error} sample={sample} onPick={pick} onSample={() => { sampleDay(true); setConnecting(false); }} />}
+    {(googleOpen || (connecting && !empty)) && <Connect source={source} day={day.data} error={day.error} sample={sample} onPick={pick} onGoogleChange={googleChanged} onSample={() => { sampleDay(true); setConnecting(false); }} />}
     <main className="shell" data-ready={day.data ? '' : undefined}>
       <section className="focus" aria-live="polite">
         {manual && <button type="button" className="source" onClick={() => setManual()}>Back to my day</button>}
@@ -351,7 +424,7 @@ function App() {
         {trip ? <Focus trip={trip} now={now} sources={sources} onShow={show} />
           : day.data ? <article className="answer">
               <h1 className="count">{day.data.allowed === false ? 'Connect your calendar.' : 'Nothing to leave for.'}</h1>
-              <Connect source={source} day={day.data} sample={sample} onPick={pick} onSample={() => sampleDay(true)} />
+              {!googleOpen && <Connect source={source} day={day.data} sample={sample} onPick={pick} onSample={() => sampleDay(true)} />}
               <h2>Around town</h2>
               {cityPoints}
             </article>
@@ -362,7 +435,7 @@ function App() {
 
       </section>
 
-      <section className="stage" aria-label="Route map"><MapView trip={trip} sources={sources} shown={shown} /><Pet items={live.data?.items} /></section>
+      <section className="stage" aria-label="Route map"><MapView trip={trip} sources={sources} shown={shown} /><Pet items={live.data?.items} trip={trip} note={note} /></section>
 
       <section className="more">
         <Accordion type="multiple" variant="clear">
