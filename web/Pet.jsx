@@ -141,7 +141,7 @@ function useDrag(line) {
   };
 
   const style = { '--tilt': `${tilt}deg`, ...(at && { left: at.x, top: at.y, right: 'auto', bottom: 'auto' }) };
-  return { ref: node, style, onPointerDown, onKeyDown, className: `pet movable ${state}` };
+  return { ref: node, style, onPointerDown, onKeyDown, className: `pet movable ${state}${at ? ' placed' : ''}` };
 }
 
 function dailyOutfit(items) {
@@ -152,6 +152,18 @@ function dailyOutfit(items) {
   return { mood, line };
 }
 
+const PHONE = matchMedia('(max-width: 860px)');
+
+function usePhone() {
+  const [phone, setPhone] = useState(PHONE.matches);
+  useEffect(() => {
+    const change = () => setPhone(PHONE.matches);
+    PHONE.addEventListener('change', change);
+    return () => PHONE.removeEventListener('change', change);
+  }, []);
+  return phone;
+}
+
 /** With no focused trip, Pip dresses for the rest of today. "?pet=rain" previews another outfit and says so. */
 export function Pet({ items, trip, note }) {
   const preview = new URLSearchParams(location.search).get('pet');
@@ -159,11 +171,13 @@ export function Pet({ items, trip, note }) {
     ? { mood: preview, line: `${LINES[preview]} (preview)` }
     : outfitFor(trip) ?? dailyOutfit(items);
   const drag = useDrag(line);
+  const phone = usePhone();
   if (!mood) return null;
-  // On the body, so it floats over the whole page and not just the map.
-  return createPortal(<figure {...drag}>
+  const figure = <figure {...drag}>
     <Pip key={`${mood}-${kind}-${layer}`} mood={mood} kind={kind} layer={layer} />
     <figcaption aria-live="polite">{line}</figcaption>
     {note && <p className="pet-note" data-level={note.level}><strong>{{ 1: 'Worth knowing', 2: 'Important', 3: 'Critical' }[note.level]}.</strong> {note.text}</p>}
-  </figure>, document.body);
+  </figure>;
+  // A phone has no spare corner: Pip sits in the page until you drag it. On a wide screen it floats.
+  return phone ? figure : createPortal(figure, document.body);
 }

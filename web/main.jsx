@@ -401,6 +401,10 @@ function App() {
     const saved = localStorage.getItem('calendar');
     return Object.hasOwn(SOURCES, saved) ? saved : 'mac';
   });
+  // A calendar link saved on this machine is used without anyone picking it.
+  useEffect(() => {
+    if (!localStorage.getItem('calendar')) getJson('/api/google').then(state => state.connected && setSource('google'), () => {});
+  }, []);
   const [connecting, setConnecting] = useState(['connected', 'retry', 'setup'].includes(googleReturn));
   const [sample, setSample] = useState(() => new URLSearchParams(location.search).has('sample'));
   const [picked, setPicked] = useState(0);
@@ -482,7 +486,7 @@ function App() {
             {[trip.bring, trip.parking, trip.transit].filter(Boolean).map(text => <p key={text}>{text}</p>)}
           </Fold>}
           {!manual && events.length > 1 && <Fold value="stops" title="Other stops">
-            <ul className="stops">{events.slice(0, 4).map((e, i) => <li key={e.location + e.start}>
+            <ul className="stops">{events.slice(0, 8).map((e, i) => <li key={e.location + e.start}>
               <button type="button" aria-pressed={e === trip} onClick={() => { setPicked(i); window.scrollTo({ top: 0 }); }}>
                 <strong>{e.title}</strong><span>Leave {clock(e.leaveBy)} {dayName(e.leaveBy)}</span>
               </button>

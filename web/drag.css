@@ -12,3 +12,18 @@ body > .pet.movable { bottom: 2.75rem; }
 .pet-note[data-level="2"] { background: var(--level2); }
 .pet-note[data-level="3"] { background: var(--level3); color: var(--on-bold); }
 @keyframes bob { 50% { translate: 0 5px; } }
+
+@media (max-width: 860px) {
+  /* In the page, straight under the answer: nothing gets covered. */
+  .stage { display: flex; flex-direction: column; }
+  .stage .pet { order: -1; }
+  .pet.movable { position: static; width: 100%; margin: 0 0 1rem; display: grid; grid-template-columns: 7rem minmax(0, 1fr); column-gap: 0.75rem; align-items: center; text-align: left; }
+  .pet.movable svg, .pet.movable canvas { grid-row: span 2; width: 7rem; }
+  .pet.movable .pet-note { margin: 0.25rem 0 0; animation: none; }
+  .pet.movable.placed { position: fixed; z-index: 900; width: 9rem; margin: 0; display: block; text-align: center; }
+  .pet.movable.placed svg, .pet.movable.placed canvas { width: 100%; }
+}
+@media (max-width: 480px) {
+  .top .source, .top .theme { min-height: 2.25rem; padding: 0 0.5rem; font-size: 0.8125rem; }
+  .top, .top .tools, .top .sample { gap: 0.25rem 0.5rem; }
+}

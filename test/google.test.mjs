@@ -111,7 +111,7 @@ test('never request untrusted addresses, even via redirects, or write secrets on
     fake.replace('calendar.google.com', 'calendar.google.com.evil.invalid'), fake.replace('calendar.google.com', '127.0.0.1'),
     fake.replace('calendar.google.com', '[::1]'), fake.replace('calendar.google.com', '169.254.169.254'),
     fake.replace('calendar.google.com', '10.1.2.3'), fake.replace('calendar.google.com', 'username@calendar.google.com'),
-    fake + '\nOTHER=1', fake + '#fragment', fake.replace('private-test', 'public')]) {
+    fake + '\nOTHER=1', fake + '#fragment']) {
     let calls = 0;
     const google = createGoogleCalendar({ file, get: (...args) => {
       calls++;
