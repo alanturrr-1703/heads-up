@@ -80,6 +80,8 @@ test('overnight and future closures do not touch a daytime drive', () => {
   assert.equal(inEffect(nightly, night, night), true);
   assert.equal(inEffect('Closed starting Monday, Dec. 14 through Dec. 18.', noon, noon), false);
   assert.equal(inEffect('Closed until Friday, Dec. 18.', noon, noon), true);
+  assert.equal(inEffect('Bridge closed, expected to reopen Dec. 20.', noon, noon), true);
+  assert.equal(inEffect('From 10 p.m. Tuesday, Dec. 15 to 5 a.m. Wednesday, the ramp closes.', noon, noon), false);
   assert.equal(inEffect('Beginning Sept. 24, 2021 until further notice.', noon, noon), true);
 });
 
