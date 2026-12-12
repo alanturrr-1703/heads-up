@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import './drag.css';
 import { mountPip } from './pip3d.js';
-import { LINES, firstRain, moodFor, rainLine } from './pet.js';
+import { LINES, clampTo, firstRain, moodFor, rainLine } from './pet.js';
 
 const today = date => new Date(date).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
 
@@ -45,21 +47,102 @@ function Pip({ mood }) {
     {!pose && <Drawing mood={mood} />}
     <canvas ref={canvas} hidden={!pose} className="pip"
       {...(pose === 'live'
-        ? { role: 'button', tabIndex: 0, 'aria-label': `${label}. Make Pip hop`, style: { cursor: 'pointer' } }
+        ? { role: 'button', tabIndex: 0, 'aria-label': `${label}. Press to hop, arrow keys to move` }
         : { role: 'img', 'aria-label': label })} />
   </>;
 }
 
+const STORE = 'pip-at';
+const ARROWS = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] };
+const saved = () => {
+  try {
+    const at = JSON.parse(localStorage.getItem(STORE));
+    return Number.isFinite(at?.x) && Number.isFinite(at?.y) ? at : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Drag Pip anywhere on the page; it stays there after a reload. */
+function useDrag() {
+  const node = useRef(null);
+  const [at, setAt] = useState(saved);
+  const [state, setState] = useState('');
+  const [tilt, setTilt] = useState(0);
+
+  const place = (x, y) => {
+    const box = node.current;
+    if (!box) return;
+    const next = { x: clampTo(x, box.offsetWidth, window.innerWidth), y: clampTo(y, box.offsetHeight, window.innerHeight) };
+    setAt(next);
+    localStorage.setItem(STORE, JSON.stringify(next));
+  };
+
+  // A smaller window must never leave Pip out of reach.
+  useEffect(() => {
+    const keepInside = () => {
+      const box = node.current;
+      if (box && saved()) place(box.offsetLeft, box.offsetTop);
+    };
+    window.addEventListener('resize', keepInside);
+    return () => window.removeEventListener('resize', keepInside);
+  }, []);
+
+  const onPointerDown = event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const box = node.current.getBoundingClientRect();
+    const grab = { x: event.clientX - box.left, y: event.clientY - box.top };
+    const start = { x: event.clientX, y: event.clientY };
+    let last = event.clientX;
+    let moved = false;
+    const move = e => {
+      // A few pixels of wobble is still a click, which makes Pip hop.
+      if (!moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
+      moved = true;
+      setState('dragging');
+      setTilt(Math.max(-24, Math.min(24, (last - e.clientX) * 2)));
+      last = e.clientX;
+      place(e.clientX - grab.x, e.clientY - grab.y);
+    };
+    const drop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', drop);
+      window.removeEventListener('pointercancel', drop);
+      setTilt(0);
+      if (moved) {
+        setState('landed');
+        setTimeout(() => setState(''), 450);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', drop);
+    window.addEventListener('pointercancel', drop);
+  };
+
+  const onKeyDown = event => {
+    const step = ARROWS[event.key];
+    if (!step) return;
+    event.preventDefault();
+    place(node.current.offsetLeft + step[0], node.current.offsetTop + step[1]);
+  };
+
+  const style = { '--tilt': `${tilt}deg`, ...(at && { left: at.x, top: at.y, right: 'auto', bottom: 'auto' }) };
+  return { ref: node, style, onPointerDown, onKeyDown, className: `pet movable ${state}` };
+}
+
 /** Pip dresses for the rest of today. "?pet=rain" previews another outfit and says so. */
 export function Pet({ items }) {
+  const drag = useDrag();
   const preview = new URLSearchParams(location.search).get('pet');
   const hours = (items ?? []).filter(i => i.kind === 'weather' && i.id.startsWith('wx-') && today(i.updated) === today(Date.now()));
   const mood = LINES[preview] ? preview : moodFor(hours);
   if (!mood) return null;
   const wet = mood === 'rain' && !preview && firstRain(hours);
   const line = wet ? rainLine(Number(new Date(wet.updated).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }))) : LINES[mood];
-  return <figure className="pet">
+  // On the body, so it floats over the whole page and not just the map.
+  return createPortal(<figure {...drag}>
     <Pip key={mood} mood={mood} />
     <figcaption>{line}{LINES[preview] ? ' (preview)' : ''}</figcaption>
-  </figure>;
+  </figure>, document.body);
 }

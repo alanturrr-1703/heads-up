@@ -9,6 +9,9 @@ export const LINES = {
   cloudy: 'Grey and dry today.',
 };
 
+/** Keeps a box of this size inside a window of that size. */
+export const clampTo = (value, size, room) => Math.min(Math.max(value, 0), Math.max(room - size, 0));
+
 const RAIN = h => parseInt(h.detail, 10) >= 50 || /rain|shower|drizzle|storm/i.test(h.title);
 
 /** "Rain tonight" when it holds off until evening. firstHour is the Seattle hour of the first wet forecast. */

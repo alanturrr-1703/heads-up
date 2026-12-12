@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { moodFor, rainLine } from '../web/pet.js';
+import { clampTo, moodFor, rainLine } from '../web/pet.js';
 
 const hour = (title, detail = '0% chance of rain, wind 5 mph S') => ({ title, detail });
 
@@ -19,4 +19,10 @@ test('cold, windy, sunny and grey days', () => {
 test('evening rain is called tonight', () => {
   assert.match(rainLine(20), /tonight/);
   assert.match(rainLine(11), /today/);
+});
+
+test('a dragged pet stays inside the window', () => {
+  assert.equal(clampTo(-40, 100, 800), 0);
+  assert.equal(clampTo(900, 100, 800), 700);
+  assert.equal(clampTo(50, 100, 60), 0);
 });
