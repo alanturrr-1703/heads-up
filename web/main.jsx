@@ -6,6 +6,7 @@ import './app.css';
 import './google.css';
 import { Pet } from './Pet.jsx';
 import { ClaudeKey } from './Key.jsx';
+import { DayCalendar } from './DayCalendar.jsx';
 
 const zone = 'America/Los_Angeles';
 const clock = iso => new Date(iso).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' });
@@ -476,7 +477,7 @@ function App() {
 
       </section>
 
-      <section className="stage" aria-label="Route map"><MapView trip={trip} sources={sources} shown={shown} /><Pet items={live.data?.items} trip={trip} note={note} /></section>
+      <section className="stage" aria-label="Route map"><MapView trip={trip} sources={sources} shown={shown} /><DayCalendar events={manual ? [] : events} picked={trip} now={now} onPick={e => setPicked(events.indexOf(e))} /><Pet items={live.data?.items} trip={trip} note={note} /></section>
 
       <section className="more">
         <Accordion type="multiple" variant="clear">
