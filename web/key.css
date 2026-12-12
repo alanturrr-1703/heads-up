@@ -1,0 +1,7 @@
+/* Hallmark v2.0.0 | app screen: Claude key dialog. Uses the app and OpenUI tokens. */
+.keybox { width: min(26rem, 100% - 2rem); padding: 1.25rem; color: var(--openui-text-neutral-primary); background: var(--openui-foreground); border: 1px solid var(--openui-border-default); border-radius: var(--openui-radius-l); }
+.keybox::backdrop { background: var(--openui-sunk-deep); backdrop-filter: brightness(0.6); }
+.keybox h2 { margin: 0 0 0.5rem; font-size: 1.25rem; }
+.keybox ol { margin: 0.75rem 0; padding-left: 1.25rem; }
+#root .keybox form > button { justify-content: center; width: 100%; color: var(--on-accent); }
+.keybox-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }

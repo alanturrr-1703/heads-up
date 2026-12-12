@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import { mountPip } from './pip3d.js';
 import { LINES, firstRain, moodFor, rainLine } from './pet.js';
 
 const today = date => new Date(date).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
@@ -34,6 +36,20 @@ function Drawing({ mood }) {
   </svg>;
 }
 
+function Pip({ mood }) {
+  const canvas = useRef(null);
+  const [pose, setPose] = useState(null);
+  useEffect(() => mountPip(canvas.current, mood, setPose), [mood]);
+  const label = `Pip, dressed for ${mood} weather`;
+  return <>
+    {!pose && <Drawing mood={mood} />}
+    <canvas ref={canvas} hidden={!pose} className="pip"
+      {...(pose === 'live'
+        ? { role: 'button', tabIndex: 0, 'aria-label': `${label}. Make Pip hop`, style: { cursor: 'pointer' } }
+        : { role: 'img', 'aria-label': label })} />
+  </>;
+}
+
 /** Pip dresses for the rest of today. "?pet=rain" previews another outfit and says so. */
 export function Pet({ items }) {
   const preview = new URLSearchParams(location.search).get('pet');
@@ -43,7 +59,7 @@ export function Pet({ items }) {
   const wet = mood === 'rain' && !preview && firstRain(hours);
   const line = wet ? rainLine(Number(new Date(wet.updated).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }))) : LINES[mood];
   return <figure className="pet">
-    <Drawing mood={mood} />
+    <Pip key={mood} mood={mood} />
     <figcaption>{line}{LINES[preview] ? ' (preview)' : ''}</figcaption>
   </figure>;
 }

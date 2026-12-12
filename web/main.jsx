@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { Pet } from './Pet.jsx';
+import { ClaudeKey } from './Key.jsx';
 
 const zone = 'America/Los_Angeles';
 const clock = iso => new Date(iso).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' });
@@ -16,20 +17,22 @@ const dayName = iso => {
 const TOLL_PAGE = 'https://wsdot.wa.gov/travel/roads-bridges/toll-roads-bridges-tunnels';
 const safe = url => /^https?:\/\//.test(url ?? '');
 
+const SOON = 12 * 60;
+
 /** Time left is what matters, so say that first and the clock time second. */
 function countdown(leaveBy, now) {
   const minutes = Math.round((Date.parse(leaveBy) - now) / 60_000);
   if (minutes <= 0) return 'Leave now';
   if (minutes < 60) return `Leave in ${minutes}\u00a0min`;
   // Non-breaking spaces keep the number and its unit on one line.
-  if (minutes < 12 * 60) return `Leave in ${Math.floor(minutes / 60)}\u00a0h\u00a0${minutes % 60}\u00a0min`;
+  if (minutes < SOON) return `Leave in ${Math.floor(minutes / 60)}\u00a0h\u00a0${minutes % 60}\u00a0min`;
   return `Leave ${clock(leaveBy)} ${dayName(leaveBy)}`;
 }
 
 async function getJson(url, options) {
-  const response = await fetch(url, options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  const response = await fetch(url, options).catch(() => { throw new Error('Cannot reach Heads Up. Check that it is running.'); });
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok || !data) throw new Error(data?.error ?? 'No answer. Try again.');
   return data;
 }
 
@@ -51,7 +54,8 @@ function usePoll(load, ms, key) {
     const timer = setInterval(refresh, ms);
     return () => clearInterval(timer);
   }, [refresh, ms]);
-  return { ...state, refresh };
+  const retry = () => { setState({}); refresh(); };
+  return { ...state, refresh, retry };
 }
 
 /** The browser's position. Resolves to nothing if the person declines or it takes too long. */
@@ -65,17 +69,30 @@ const whereAmI = new Promise(resolve => {
 
 function Source({ item, onShow }) {
   if (!item) return null;
-  if (item.lat) return <button type="button" className="source" onClick={() => onShow(item)}>{item.source}</button>;
+  if (item.lat) return <button type="button" className="source" onClick={() => onShow(item)}>Map: {item.source}</button>;
   return safe(item.url) ? <a className="source" href={item.url} target="_blank" rel="noopener noreferrer">{item.source}</a> : <span className="source">{item.source}</span>;
 }
 
 const LEVELS = { 1: 'Worth knowing', 2: 'Important', 3: 'Critical' };
 
+/** Two links to the same page are one link. Two places from one feed get numbers. */
+function sourcesFor(ids, sources) {
+  const seen = new Map();
+  const names = {};
+  for (const item of ids.map(id => sources[id]).filter(Boolean)) {
+    const key = item.lat ? `${item.lat},${item.lon}` : item.url ?? item.source;
+    if (seen.has(key) || seen.size === 3) continue;
+    names[item.source] = (names[item.source] ?? 0) + 1;
+    seen.set(key, names[item.source] > 1 ? { ...item, source: `${item.source} ${names[item.source]}` } : item);
+  }
+  return [...seen.values()];
+}
+
 /** Light yellow to bold red by how serious it is. The word says it too, so colour is not the only cue. */
 function Claims({ list, sources, onShow }) {
   return <ul className="alerts">{list.map(claim => <li key={claim.text} data-level={claim.level}>
     <p><strong>{LEVELS[claim.level]}.</strong> {claim.text}</p>
-    <div className="sources">{claim.sourceIds.slice(0, 3).map(id => <Source key={id} item={sources[id]} onShow={onShow} />)}</div>
+    <div className="sources">{sourcesFor(claim.sourceIds, sources).map((item, i) => <Source key={i} item={item} onShow={onShow} />)}</div>
   </li>)}</ul>;
 }
 
@@ -94,13 +111,14 @@ function directions(trip) {
 }
 
 function Focus({ trip, now, sources, onShow }) {
-  const late = Date.parse(trip.leaveBy) <= now;
+  const wait = Math.round((Date.parse(trip.leaveBy) - now) / 60_000);
+  const late = wait <= 0;
   // A clash is worked out in code, and nothing is more serious than not being able to leave.
   const alerts = trip.clash ? [{ text: trip.clash, level: 3, sourceIds: [] }, ...trip.reasons] : trip.reasons;
   return <article className="answer" key={trip.location + trip.start}>
     <p className="what"><strong>{trip.title}</strong> {clock(trip.start)} {dayName(trip.start)}</p>
     <h1 className="count" data-late={late || undefined}>{countdown(trip.leaveBy, now)}</h1>
-    <p className="at">{clock(trip.leaveBy)}. {trip.driveMinutes} min drive from {trip.from}.</p>
+    <p className="at">{late ? `Was due ${clock(trip.leaveBy)}. ` : wait < SOON && `At ${clock(trip.leaveBy)}. `}{trip.driveMinutes} min drive from {trip.from}.</p>
     {alerts.length
       ? <section aria-label="Heads up for this trip"><Claims list={alerts} sources={sources} onShow={onShow} /></section>
       : <p>Nothing in the way.</p>}
@@ -157,6 +175,7 @@ function MapView({ trip, sources, shown }) {
   useEffect(() => {
     if (!layer.current) return;
     layer.current.clearLayers();
+    map.current.closePopup();
     bounds.current = null;
     if (!trip) return;
     const css = getComputedStyle(document.documentElement);
@@ -198,7 +217,7 @@ function Feed({ data, onShow }) {
     </div>
     {down.length > 0 && <p role="status">Not answering: {down.join(', ')}.</p>}
     <ul className="claims">{items.slice(0, count).map(item => <li key={item.id}>
-      <p>{item.detail.length > 140 ? `${item.detail.slice(0, 137)}...` : item.detail}</p>
+      <p>{item.detail.length > 140 ? `${item.detail.slice(0, 140).replace(/\s+\S*$/, '')} …` : item.detail}</p>
       <div className="sources"><Source item={item} onShow={onShow} /></div>
     </li>)}</ul>
     {data && !items.length && <p>Nothing reported.</p>}
@@ -217,9 +236,10 @@ function Elsewhere({ onResult }) {
     setBusy(true);
     setError('');
     try {
+      if (!(Date.parse(arrive) > Date.now())) throw new Error('Pick an arrival time in the future.');
       const start = new Date(arrive).toISOString();
       const trip = await getJson('/api/trip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to, arrive: start }) });
-      onResult({ ...trip, title: to, location: to, origin: from, start }, trip.sources);
+      onResult({ ...trip, title: to, location: to, from, origin: from, start }, trip.sources);
     } catch (failure) {
       setError(failure.message);
     }
@@ -251,9 +271,10 @@ function ThemeSwitch() {
 const SOURCES = { mac: 'Mac Calendar', claude: 'Claude Code calendar' };
 const ACCOUNTS = 'x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension';
 
-function Connect({ source, day, onPick, onSample }) {
+function Connect({ source, day, error, sample, onPick, onSample }) {
   const status = () => {
-    if (!day) return 'Checking. Up to a minute.';
+    if (sample) return 'Showing a sample day. Pick your calendar.';
+    if (!day) return error ?? 'Checking. Up to a minute.';
     if (!day.allowed) return source === 'mac' ? 'Access is off.' : 'No calendar found in Claude Code.';
     const n = day.events.length;
     return `Connected. ${n} ${n === 1 ? 'event' : 'events'} with a place in 48 hours.`;
@@ -274,7 +295,7 @@ function Connect({ source, day, onPick, onSample }) {
           <li>Turn claude.ai connectors on in Claude Code.</li>
           <li>Give an event a place.</li>
         </ol>}
-    <button type="button" className="source" onClick={onSample}>Show a sample day</button>
+    {!sample && <button type="button" className="source" onClick={onSample}>Show a sample day</button>}
   </section>;
 }
 
@@ -299,6 +320,7 @@ function App() {
   const trip = manual?.trip ?? events[picked] ?? events[0];
   const sources = manual?.sources ?? day.data?.sources ?? {};
   const empty = Boolean(day.data) && !trip;
+  const skipped = (!manual && day.data?.skipped) || [];
   const show = item => setShown({ ...item });
   const sampleDay = on => { setSample(on); setPicked(0); setManual(); };
   const pick = id => { localStorage.setItem('calendar', id); setSource(id); sampleDay(false); };
@@ -313,22 +335,25 @@ function App() {
       {sample && <p className="sample">Sample day <button type="button" className="source" onClick={() => sampleDay(false)}>Use my calendar</button></p>}
       <div className="tools">
         {!empty && <button type="button" className="source" aria-expanded={connecting} onClick={() => setConnecting(!connecting)}>Connect calendar</button>}
+        <ClaudeKey />
         <ThemeSwitch />
       </div>
     </header>
-    {connecting && !empty && <Connect source={source} day={sample ? undefined : day.data} onPick={pick} onSample={() => { sampleDay(true); setConnecting(false); }} />}
+    {connecting && !empty && <Connect source={source} day={day.data} error={day.error} sample={sample} onPick={pick} onSample={() => { sampleDay(true); setConnecting(false); }} />}
     <main className="shell" data-ready={day.data ? '' : undefined}>
       <section className="focus" aria-live="polite">
         {manual && <button type="button" className="source" onClick={() => setManual()}>Back to my day</button>}
         {trip ? <Focus trip={trip} now={now} sources={sources} onShow={show} />
           : day.data ? <article className="answer">
-              <h1 className="count">Nothing to leave for.</h1>
-              <Connect source={source} day={day.data} onPick={pick} onSample={() => sampleDay(true)} />
+              <h1 className="count">{day.data.allowed === false ? 'Connect your calendar.' : 'Nothing to leave for.'}</h1>
+              <Connect source={source} day={day.data} sample={sample} onPick={pick} onSample={() => sampleDay(true)} />
               <h2>Around town</h2>
               {cityPoints}
             </article>
-          : day.error ? <article className="answer"><p role="alert">{day.error}</p><Button variant="primary" onClick={day.refresh}>Try again</Button></article>
+          : day.error ? <article className="answer"><p role="alert">{day.error}</p><Button variant="primary" onClick={day.retry}>Try again</Button></article>
           : <article className="answer" aria-busy="true"><p className="what">Checking your day. About 20 seconds.</p><div className="skeleton tall" /><div className="skeleton" /><div className="skeleton" /></article>}
+        {skipped.map(s => <p key={s.title + s.why} className="quiet">Not checked: {s.title}. {s.why}.</p>)}
+        {day.error && day.data && !manual && <p role="status" className="quiet">Not updating. Last checked {clock(day.data.at)}.</p>}
 
       </section>
 
@@ -348,7 +373,7 @@ function App() {
               </button>
             </li>)}</ul>
           </Fold>}
-          <Fold value="city" title="Around town">{trip && cityPoints}<Feed data={live.data} onShow={show} /></Fold>
+          <Fold value="city" title={empty ? 'All updates' : 'Around town'}>{trip && cityPoints}<Feed data={live.data} onShow={show} /></Fold>
           <Fold value="other" title="Check another place"><Elsewhere onResult={(result, found) => { setManual({ trip: result, sources: found }); window.scrollTo({ top: 0 }); }} /></Fold>
         </Accordion>
       </section>

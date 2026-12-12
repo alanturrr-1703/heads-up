@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { liveFeed } from './lib/feeds.mjs';
 import { TripError, briefTrip, cityBrief } from './lib/brief.mjs';
 import { planDay } from './lib/day.mjs';
+import { keyStatus, removeKey, saveKey } from './lib/key.mjs';
 
 const PORT = Number(process.env.PORT ?? 4173);
 const HOME = process.env.HOME_ADDRESS ?? 'Capitol Hill, Seattle';
@@ -26,6 +27,9 @@ async function readBody(request) {
   return JSON.parse(raw);
 }
 
+// Nothing should reach this, but one stray rejection must not take the demo down.
+process.on('unhandledRejection', error => console.error(error?.message ?? error));
+
 createServer(async (request, response) => {
   try {
     const { pathname: path, searchParams } = new URL(request.url, 'http://localhost');
@@ -43,9 +47,16 @@ createServer(async (request, response) => {
       const here = lat > 46.8 && lat < 48.4 && lon > -123.2 && lon < -121.4 ? [lat, lon] : undefined;
       return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample'), source: searchParams.get('source') }));
     }
+    if (path === '/api/key') {
+      const origin = request.headers.origin;
+      if (origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) return send(response, 403, { error: 'Not allowed.' });
+      if (request.method === 'GET') return send(response, 200, keyStatus());
+      if (request.method === 'DELETE') return send(response, 200, await removeKey());
+      if (request.method === 'POST' && request.headers['content-type'] === 'application/json') return send(response, 200, await saveKey((await readBody(request))?.key));
+    }
     if (request.method === 'POST' && path === '/api/trip') {
       if (request.headers['content-type'] !== 'application/json') return send(response, 415, { error: 'Send JSON.' });
-      const { from, to, arrive } = await readBody(request);
+      const { from, to, arrive } = (await readBody(request)) ?? {};
       const valid = text => typeof text === 'string' && text.trim().length > 1 && text.length <= 120;
       if (!valid(from) || !valid(to)) throw new TripError('Fill in both From and To.');
       return send(response, 200, await briefTrip({ from: from.trim(), to: to.trim(), arrive }));
@@ -61,5 +72,8 @@ createServer(async (request, response) => {
   console.log(`Heads Up at http://127.0.0.1:${PORT}`);
   // Have the first briefing ready before anyone opens the page.
   cityBrief().catch(error => console.error(error.message));
-  planDay({ home: HOME, sample: false }).catch(error => console.error(error.message));
+  planDay({ home: HOME, sample: false })
+    // An empty calendar means the sample day is what gets shown next, so have that ready too.
+    .then(day => day.events.length || planDay({ home: HOME, sample: true }))
+    .catch(error => console.error(error.message));
 });
