@@ -5,6 +5,7 @@ import { TripError, briefTrip, cityBrief } from './lib/brief.mjs';
 import { planDay } from './lib/day.mjs';
 import { keyStatus, removeKey, saveKey } from './lib/key.mjs';
 import { CalendarError, googleCalendar } from './lib/google.mjs';
+import { googleOAuth } from './lib/google-oauth.mjs';
 
 const PORT = Number(process.env.PORT ?? 4173);
 const HOME = process.env.HOME_ADDRESS ?? 'Capitol Hill, Seattle';
@@ -19,12 +20,17 @@ function send(response, status, body, type = 'application/json') {
   response.end(type === 'application/json' ? JSON.stringify(body) : body);
 }
 
-async function readBody(request) {
+async function readText(request) {
   let raw = '';
   for await (const chunk of request) {
     raw += chunk;
     if (raw.length > 2000) throw new TripError('That request is too long.');
   }
+  return raw;
+}
+
+async function readBody(request) {
+  const raw = await readText(request);
   try {
     return JSON.parse(raw);
   } catch {
@@ -33,7 +39,12 @@ async function readBody(request) {
   }
 }
 
-// Both settings update the same .env file. Serialize writes so neither gets lost.
+function redirect(response, location) {
+  response.writeHead(303, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  response.end();
+}
+
+// All settings update the same .env file. Serialize writes so none get lost.
 let settingsQueue = Promise.resolve();
 function changeSetting(change) {
   const result = settingsQueue.then(change);
@@ -61,11 +72,39 @@ createServer(async (request, response) => {
       const here = lat > 46.8 && lat < 48.4 && lon > -123.2 && lon < -121.4 ? [lat, lon] : undefined;
       return send(response, 200, await planDay({ home: HOME, here, sample: searchParams.has('sample'), source: searchParams.get('source') }));
     }
+    if (request.method === 'GET' && path === '/api/google/callback') {
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      try {
+        await changeSetting(() => googleOAuth.callback(searchParams));
+        return redirect(response, '/?google=connected');
+      } catch {
+        return send(response, 400, '<!doctype html><meta charset="utf-8"><title>Heads Up</title><p>Google sign-in failed or expired.</p><a href="/?google=retry">Return to Connect calendar</a>', 'text/html; charset=utf-8');
+      }
+    }
+    if (path === '/api/google/signin') {
+      // A plain form can POST from another site. Require this exact local origin.
+      if (request.headers.origin !== 'http://' + request.headers.host) return send(response, 403, { error: 'Not allowed.' });
+      if (request.method === 'DELETE') return send(response, 200, await changeSetting(googleOAuth.signOut));
+      if (request.method !== 'POST' || request.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
+        return send(response, 415, { error: 'Use the Google sign-in form.' });
+      }
+      const form = new URLSearchParams(await readText(request));
+      const credentials = { clientId: form.get('clientId'), clientSecret: form.get('clientSecret') };
+      try {
+        return redirect(response, await changeSetting(() => googleOAuth.begin(credentials)));
+      } catch {
+        return redirect(response, '/?google=setup');
+      }
+    }
     if (path === '/api/key' || path === '/api/google') {
       const origin = request.headers.origin;
       if (origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) return send(response, 403, { error: 'Not allowed.' });
       const google = path === '/api/google';
-      if (request.method === 'GET') return send(response, 200, google ? await googleCalendar.status() : keyStatus());
+      if (request.method === 'GET') {
+        if (!google) return send(response, 200, keyStatus());
+        const oauth = await googleOAuth.status();
+        return send(response, 200, { ...oauth, connected: oauth.signedIn || (await googleCalendar.status()).connected });
+      }
       if (request.method === 'DELETE') return send(response, 200, await changeSetting(google ? googleCalendar.remove : removeKey));
       if (request.method === 'POST' && request.headers['content-type'] === 'application/json') {
         const body = await readBody(request);

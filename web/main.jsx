@@ -273,10 +273,40 @@ function ThemeSwitch() {
 const SOURCES = { mac: 'Mac Calendar', google: 'Google Calendar', claude: 'Claude Code calendar' };
 const ACCOUNTS = 'x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension';
 
+// The callback always returns to 127.0.0.1, even if setup began on localhost.
+const googleReturn = new URLSearchParams(location.search).get('google');
+if (['connected', 'retry', 'setup'].includes(googleReturn)) {
+  localStorage.setItem('calendar', 'google');
+  history.replaceState(null, '', '/');
+}
+
+function GoogleSignIn({ configured, busy }) {
+  const [edit, setEdit] = useState(!configured || googleReturn === 'setup');
+  return <>
+    {configured && <button className="source" type="button" onClick={() => setEdit(!edit)}>
+      {edit ? 'Use saved client' : 'Change Google client'}
+    </button>}
+    <form className="google-calendar" method="post" action="/api/google/signin" autoComplete="off">
+      {edit && <>
+        <ol>
+          <li>Enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">Google Calendar API</a>.</li>
+          <li>Set the <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">OAuth consent screen</a> to <strong>Testing</strong>. Add yourself as a test user.</li>
+          <li>Create a <a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer">Desktop app client</a>.</li>
+          <li>Paste its ID and secret below.</li>
+          <li>Press <strong>Sign in with Google</strong>.</li>
+        </ol>
+        <label>Client ID<input name="clientId" type="password" autoComplete="off" spellCheck="false" maxLength="340" required /></label>
+        <label>Client secret<input name="clientSecret" type="password" autoComplete="off" spellCheck="false" maxLength="300" required /></label>
+      </>}
+      <Button type="submit" variant="primary" size="large" disabled={busy}>Sign in with Google</Button>
+    </form>
+  </>;
+}
+
 function GoogleCalendar({ day, onChange }) {
   const [saved, setSaved] = useState();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(googleReturn === 'setup' ? 'Could not save the client. Check the ID and secret.' : '');
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -292,12 +322,13 @@ function GoogleCalendar({ day, onChange }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: new FormData(form).get('url') }),
       } : { method: 'DELETE' };
-      const result = await getJson('/api/google', options);
+      const result = await getJson(saved.signedIn ? '/api/google/signin' : '/api/google', options);
       // A slow verification must not switch back from a different calendar.
       if (!active.current) return;
       form?.reset();
-      setSaved(result);
-      onChange();
+      if (result.revoked === false) setError('Signed out on this Mac. Remove access in your Google Account too.');
+      setSaved(form ? result : await getJson('/api/google'));
+      if (active.current) onChange();
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -306,28 +337,34 @@ function GoogleCalendar({ day, onChange }) {
   }
 
   const count = day?.calendarCount ?? saved?.count;
-  let status = 'Checking Google Calendar.';
-  if (day?.allowed === false) status = 'Google Calendar did not answer. Check the address or try again in a minute.';
+  let status = saved?.signedIn ? 'Signed in. Checking your primary calendar.' : 'Checking Google Calendar.';
+  if (day?.allowed === false) status = saved?.signedIn
+    ? 'Could not read your primary calendar. Check the Calendar API or sign out and try again.'
+    : 'Google Calendar did not answer. Check the address or try again in a minute.';
   else if (count !== undefined) status = `Connected. ${count} timed ${count === 1 ? 'event' : 'events'} with a location in the next 48 hours.`;
   return <>
     {!saved && !error && <p role="status">Checking Google Calendar.</p>}
+    {error && <p className="clash" role="alert">{error}</p>}
     {saved?.connected && <>
       <p role="status"><strong>{status}</strong></p>
-      <button type="button" className="source" disabled={busy} onClick={() => change()}>Remove Google Calendar</button>
+      <button type="button" className="source" disabled={busy} onClick={() => change()}>{saved.signedIn ? 'Sign out' : 'Remove iCal link'}</button>
     </>}
     {saved?.connected === false && <>
-      <ol>
-        <li>Open <a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener noreferrer">Google Calendar settings</a> and choose your calendar.</li>
-        <li>Under <strong>Integrate calendar</strong>, copy <strong>Secret address in iCal format</strong>.</li>
-        <li>Paste it below and press Save.</li>
-      </ol>
-      <form className="google-calendar" onSubmit={event => { event.preventDefault(); change(event.currentTarget); }}>
-        <label>Secret iCal address<input name="url" type="password" autoComplete="off" spellCheck="false" maxLength="1800" required /></label>
-        <Button type="submit" variant="primary" size="large" disabled={busy}>{busy ? 'Checking calendar' : 'Save'}</Button>
-      </form>
+      {saved.configured !== undefined && <GoogleSignIn configured={saved.configured} busy={busy} />}
+      <details className="google-link" open={saved.configured === undefined}>
+        <summary>Use a private iCal link</summary>
+        <ol>
+          <li>Open <a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener noreferrer">Google Calendar settings</a> and choose your calendar.</li>
+          <li>Under <strong>Integrate calendar</strong>, copy <strong>Secret address in iCal format</strong>.</li>
+          <li>Paste it below and press Save.</li>
+        </ol>
+        <form className="google-calendar" onSubmit={event => { event.preventDefault(); change(event.currentTarget); }}>
+          <label>Secret iCal address<input name="url" type="password" autoComplete="off" spellCheck="false" maxLength="1800" required /></label>
+          <Button type="submit" variant="primary" size="large" disabled={busy}>{busy ? 'Checking calendar' : 'Save'}</Button>
+        </form>
+      </details>
     </>}
-    {error && <p className="clash" role="alert">{error}</p>}
-    <p className="quiet">Keep this address private. Event titles stay on this Mac. We share places and times to plan trips.</p>
+    <p className="quiet">Read only. Event titles stay on this Mac. We share places and times to plan trips.</p>
   </>;
 }
 
@@ -364,7 +401,7 @@ function App() {
     const saved = localStorage.getItem('calendar');
     return Object.hasOwn(SOURCES, saved) ? saved : 'mac';
   });
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState(['connected', 'retry', 'setup'].includes(googleReturn));
   const [sample, setSample] = useState(() => new URLSearchParams(location.search).has('sample'));
   const [picked, setPicked] = useState(0);
   const [manual, setManual] = useState();

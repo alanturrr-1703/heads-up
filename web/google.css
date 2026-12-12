@@ -3,3 +3,6 @@
 .connect .google-calendar { width: min(100%, 26rem); min-width: 0; }
 .google-calendar input { font-size: 1rem; }
 #root .google-calendar > button { justify-content: center; min-height: 2.75rem; color: var(--on-accent); }
+.google-link { width: min(100%, 26rem); min-width: 0; }
+.google-link summary { cursor: pointer; color: var(--accent); }
+.google-link > ol { margin-block: 0.75rem; }
